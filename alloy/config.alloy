@@ -1,0 +1,57 @@
+// Alloy configuration for collecting Docker container logs
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    target_label  = "container"
+    regex         = "/(.*)"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_id"]
+    target_label  = "container_id"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.containers.output
+  forward_to = [loki.process.containers.receiver]
+}
+
+loki.process "containers" {
+  // Como los logs de publisher/subscriber son JSON (structlog),
+  // los parsea y extrae campos como labels de Loki
+  forward_to = [loki.write.loki.receiver]
+
+  // Parse JSON logs
+  stage.json {
+    expressions = {
+      level     = "level",
+      event     = "event",
+      sensor    = "sensor",
+      value     = "value",
+      timestamp = "timestamp",
+    }
+  }
+
+  stage.labels {
+    values = {
+      level  = "",
+      event  = "",
+      sensor = "",
+    }
+  }
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
